@@ -253,8 +253,53 @@
       gap: 10px;
     }
 
+    .series-filter {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(148, 163, 184, 0.25);
+    }
+
+    .series-filter[hidden], .form-group[hidden] { display: none; }
+
+    .series-filter-label {
+      margin-right: 4px;
+      color: var(--text-sub);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .series-pill {
+      min-height: 36px;
+      padding: 5px 12px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+      background: var(--glass-bg-strong);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .series-pill:hover { border-color: var(--pink-mid); }
+
+    .series-pill[aria-pressed="true"] {
+      border-color: var(--pink-mid);
+      background: linear-gradient(120deg, var(--pink-soft), var(--blue-soft));
+      color: #831843;
+    }
+
+    .series-pill:focus-visible {
+      outline: 2px solid var(--blue-deep);
+      outline-offset: 2px;
+    }
+
     @media (max-width: 680px) {
       .filter-row { grid-template-columns: 1fr; }
+      .series-filter-label { flex-basis: 100%; }
     }
 
     /* Car Cards Grid */
@@ -685,13 +730,17 @@
         <input type="text" class="input-glass" id="searchInput" placeholder="ค้นหารุ่นรถ, สี, ลวดลาย, หมายเหตุ..." />
       </div>
       <div class="filter-row">
-        <select class="select-glass" id="filterDiecast">
+        <select class="select-glass" id="filterDiecast" aria-label="ยี่ห้อโมเดล">
           <option value="all">ทุกยี่ห้อโมเดล (11 ค่าย)</option>
         </select>
         <select class="select-glass" id="filterAutomaker">
           <option value="all">ทุกค่ายรถจริง (26 ค่าย)</option>
         </select>
         <button class="btn-soft" id="resetFilterBtn">ล้างตัวกรอง</button>
+      </div>
+      <div class="series-filter" id="hotWheelsFilters" role="group" aria-labelledby="hotWheelsFilterLabel" hidden>
+        <span class="series-filter-label" id="hotWheelsFilterLabel">รุ่นย่อย Hot Wheels</span>
+        <button type="button" class="series-pill" data-series="" aria-pressed="true">ทั้งหมด</button>
       </div>
     </section>
 
@@ -740,8 +789,14 @@
             <select class="select-glass" id="carAutomakerInput"></select>
           </div>
           <div class="form-group">
-            <label>ยี่ห้อโมเดล (11 ค่าย)</label>
+            <label for="carDiecastInput">ยี่ห้อโมเดล (11 ค่าย)</label>
             <select class="select-glass" id="carDiecastInput"></select>
+          </div>
+          <div class="form-group full" id="carSeriesGroup" hidden>
+            <label for="carSeriesInput">รุ่นย่อย Hot Wheels</label>
+            <select class="select-glass" id="carSeriesInput" disabled>
+              <option value="" disabled selected>เลือกรุ่นย่อย</option>
+            </select>
           </div>
           <div class="form-group">
             <label>สถานะ</label>
@@ -888,10 +943,15 @@
     const db = getFirestore(app);
 
     // Master Lists: 11 Diecast Brands & 26 Automakers (GT-R separated from Nissan)
+    const HOT_WHEELS_BRAND = "Hot Wheels";
+    const HOT_WHEELS_STORED_BRANDS = {
+      Mainline: "Hot Wheels (Mainline)",
+      Silver: "Hot Wheels Silver",
+      Premium: "Hot Wheels Premium"
+    };
+    const LEGACY_COMBINED_BRAND = "Trends Hobby / Arbox1:64";
     const DIECAST_BRANDS = [
-      "Hot Wheels (Mainline)",
-      "Hot Wheels Silver",
-      "Hot Wheels Premium",
+      HOT_WHEELS_BRAND,
       "MINI GT",
       "Tarmac Works",
       "Inno64",
@@ -899,7 +959,9 @@
       "Kaido House",
       "Tomica",
       "Greenlight",
-      "Trends Hobby / Arbox1:64"
+      "Trends Hobby",
+      "Arbox1:64",
+      "Majorette"
     ];
 
     const AUTOMAKERS = [
@@ -944,6 +1006,7 @@
     let unsubLogos = null;
     let authMode = "login";
     let filterStatus = "all";
+    let filterSeries = "";
     let currentLogoTab = "diecast";
     let pendingPhotoBase64 = "";
 
@@ -983,6 +1046,37 @@
         $("filterAutomaker").add(new Option(a, a));
         $("carAutomakerInput").add(new Option(a, a));
       });
+      Object.keys(HOT_WHEELS_STORED_BRANDS).forEach((series) => {
+        $("carSeriesInput").add(new Option(series, series));
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "series-pill";
+        pill.dataset.series = series;
+        pill.setAttribute("aria-pressed", "false");
+        pill.textContent = series;
+        $("hotWheelsFilters").appendChild(pill);
+      });
+    }
+
+    function getDiecastDetails(diecast) {
+      const series = Object.keys(HOT_WHEELS_STORED_BRANDS).find((name) => HOT_WHEELS_STORED_BRANDS[name] === diecast);
+      return { brand: series ? HOT_WHEELS_BRAND : diecast, series: series || "" };
+    }
+
+    function setSeriesFilter(series = "") {
+      filterSeries = series;
+      $("hotWheelsFilters").hidden = $("filterDiecast").value !== HOT_WHEELS_BRAND;
+      $("hotWheelsFilters").querySelectorAll("button").forEach((pill) => {
+        pill.setAttribute("aria-pressed", String(pill.dataset.series === filterSeries));
+      });
+    }
+
+    function setCarSeriesInput(series = "") {
+      const isHotWheels = $("carDiecastInput").value === HOT_WHEELS_BRAND;
+      $("carSeriesGroup").hidden = !isHotWheels;
+      $("carSeriesInput").disabled = !isHotWheels;
+      $("carSeriesInput").required = isHotWheels;
+      $("carSeriesInput").value = series;
     }
 
     // Auto-detect automaker from car name (GT-R prioritized over Nissan)
@@ -1269,8 +1363,15 @@
 
       const filtered = cars.filter((c) => {
         if (filterStatus !== "all" && c.status !== filterStatus) return false;
-        if (fDiecast !== "all" && c.diecast !== fDiecast) return false;
         if (fAuto !== "all" && c.automaker !== fAuto) return false;
+        if (fDiecast === HOT_WHEELS_BRAND) {
+          const { brand, series } = getDiecastDetails(c.diecast);
+          if (brand !== HOT_WHEELS_BRAND || (filterSeries && series !== filterSeries)) return false;
+        } else if (fDiecast !== "all" && c.diecast !== fDiecast) {
+          const matchesCombinedBrand = c.diecast === LEGACY_COMBINED_BRAND &&
+            (fDiecast === "Trends Hobby" || fDiecast === "Arbox1:64");
+          if (!matchesCombinedBrand) return false;
+        }
         if (q) {
           const hay = `${c.model} ${c.automaker} ${c.diecast} ${c.color || ""} ${c.notes || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -1292,8 +1393,10 @@
       }
 
       filtered.forEach((car) => {
+        const { brand, series } = getDiecastDetails(car.diecast);
+        const diecastLabel = series ? `${brand} · ${series}` : brand;
         const autoLogo = customLogos.automaker[car.automaker];
-        const diecastLogo = customLogos.diecast[car.diecast];
+        const diecastLogo = customLogos.diecast[brand] || customLogos.diecast[car.diecast];
         const isGtr = car.automaker === "GT-R";
 
         const statusMap = {
@@ -1315,7 +1418,7 @@
               </span>
               <span class="logo-chip">
                 ${diecastLogo ? `<img src="${diecastLogo}" alt="" />` : ""}
-                ${escapeHtml(car.diecast)}
+                ${escapeHtml(diecastLabel)}
               </span>
             </div>
           </div>
@@ -1374,11 +1477,21 @@
     });
 
     $("searchInput").oninput = renderAll;
-    $("filterDiecast").onchange = renderAll;
+    $("filterDiecast").onchange = () => {
+      setSeriesFilter();
+      renderAll();
+    };
+    $("hotWheelsFilters").onclick = (event) => {
+      const pill = event.target.closest("button[data-series]");
+      if (!pill) return;
+      setSeriesFilter(pill.dataset.series);
+      renderAll();
+    };
     $("filterAutomaker").onchange = renderAll;
     $("resetFilterBtn").onclick = () => {
       $("searchInput").value = "";
       $("filterDiecast").value = "all";
+      setSeriesFilter();
       $("filterAutomaker").value = "all";
       filterStatus = "all";
       document.querySelectorAll(".stat-card").forEach((s) => s.classList.remove("active"));
@@ -1393,7 +1506,16 @@
       $("carModalTitle").textContent = car ? "แก้ไขข้อมูลรถ" : "เพิ่มโมเดลรถใหม่";
       $("carModelInput").value = car ? car.model : "";
       $("carAutomakerInput").value = car ? car.automaker : AUTOMAKERS[0];
-      $("carDiecastInput").value = car ? car.diecast : DIECAST_BRANDS[0];
+      const { brand, series } = getDiecastDetails(car?.diecast || DIECAST_BRANDS[0]);
+      const brandInput = $("carDiecastInput");
+      brandInput.querySelector("[data-legacy-brand]")?.remove();
+      if (!DIECAST_BRANDS.includes(brand)) {
+        const legacyOption = new Option(brand, brand);
+        legacyOption.dataset.legacyBrand = "";
+        brandInput.add(legacyOption);
+      }
+      brandInput.value = brand;
+      setCarSeriesInput(series);
       $("carStatusInput").value = car ? car.status : "owned";
       $("carColorInput").value = car ? (car.color || "") : "";
       $("carStorageInput").value = car ? (car.storage || "ในแพ็ก (Blister)") : "ในแพ็ก (Blister)";
@@ -1411,6 +1533,7 @@
     }
 
     $("openAddCarBtn").onclick = () => openCarModal();
+    $("carDiecastInput").onchange = () => setCarSeriesInput();
     $("closeCarModalBtn").onclick = () => $("carModalOverlay").classList.remove("open");
     $("cancelCarModalBtn").onclick = () => $("carModalOverlay").classList.remove("open");
 
@@ -1431,11 +1554,12 @@
     $("carForm").onsubmit = async (e) => {
       e.preventDefault();
       const id = $("carIdInput").value || ("car_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6));
+      const brand = $("carDiecastInput").value;
       const carObj = {
         id,
         model: $("carModelInput").value.trim(),
         automaker: $("carAutomakerInput").value,
-        diecast: $("carDiecastInput").value,
+        diecast: brand === HOT_WHEELS_BRAND ? HOT_WHEELS_STORED_BRANDS[$("carSeriesInput").value] : brand,
         status: $("carStatusInput").value,
         color: $("carColorInput").value.trim(),
         storage: $("carStorageInput").value,
@@ -1534,7 +1658,11 @@
         const parts = line.split("|").map((p) => p.trim());
         const model = parts[0];
         if (!model) continue;
-        const diecast = DIECAST_BRANDS.find((b) => b.toLowerCase().includes((parts[1] || "").toLowerCase())) || DIECAST_BRANDS[0];
+        const brandText = (parts[1] || "").toLowerCase();
+        const importBrands = [...DIECAST_BRANDS, ...Object.values(HOT_WHEELS_STORED_BRANDS), LEGACY_COMBINED_BRAND];
+        const diecast = importBrands.find((brand) => brand.toLowerCase() === brandText)
+          || (brandText && importBrands.find((brand) => brand.toLowerCase().includes(brandText)))
+          || HOT_WHEELS_STORED_BRANDS.Mainline;
         const color = parts[2] || "";
         const stRaw = parts[3] || "";
         let status = "owned";
